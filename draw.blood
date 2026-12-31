@@ -123,15 +123,51 @@ priv fn editor(s: State, mut v: web.View<Msg>) {
                 }
             }
             let disk = if f.disk { "1" } else { "0" }
-            v.field("code", "Editor", f.text, kind: .Area, bare: true, class: "code-input",
-                attrs: [("spellcheck", "false"), ("wrap", "off"), ("autocapitalize", "off"),
-                        ("autocomplete", "off"), ("data-path", f.path.clone()), ("data-disk", disk)],
-            ) { move t => .Edit(move t) }
+            let attrs: Vec<(str, str)> = [("spellcheck", "false"), ("wrap", "off"), ("autocapitalize", "off"),
+                ("autocomplete", "off"), ("data-path", f.path.clone()), ("data-disk", disk),
+                ("aria-autocomplete", "list"), ("aria-controls", "comp")]
+            if !s.comp.is_empty() { attrs.push(("aria-activedescendant", "comp-${s.comp_sel}")) }
+            v.field("code", "Editor", f.text, kind: .Area, bare: true, class: "code-input", attrs: attrs) { move t => .Edit(move t) }
+            if !s.comp.is_empty() { completion_list(s, mut v) }
         }
     }
 }
 
 priv const LINE_KEY: u64 = 1024u64
+
+/// Suggestions under the caret. fs.js reads data-insert/data-plen to accept an item.
+priv fn completion_list(s: State, mut v: web.View<Msg>) {
+    let plen = s.comp_prefix.len()
+    // Columns are 1-based; the list lines up with the start of the typed word.
+    let col0 = if s.col > plen + 1u64 { s.col - 1u64 - plen } else { 0u64 }
+    v.ul(class: "comp", role: "listbox") { v =>
+        v.attr("id", "comp")
+        v.attr("aria-label", "Suggestions")
+        v.attr("data-plen", "${plen}")
+        v.attr("style", "top:calc(${s.line} * var(--lh) + 4px);left:${col0}ch")
+        for i in 0..s.comp.len() {
+            let it = s.comp[i]
+            let cls = if i == s.comp_sel { "comp-item is-active" } else { "comp-item" }
+            let key = "c-${i}"
+            v.li(key: key, class: cls, role: "option") { v =>
+                v.attr("id", "comp-${i}")
+                v.attr("aria-selected", if i == s.comp_sel { "true" } else { "false" })
+                v.attr("data-insert", it.insert)
+                v.cls_text("span", "comp-icon comp-${it.kind}", comp_icon(it.kind))
+                v.cls_text("span", "comp-label", it.label)
+                v.cls_text("span", "comp-kind", comp_kind(it.kind))
+            }
+        }
+    }
+}
+
+priv fn comp_icon(kind: str) -> str {
+    match kind { "snip" => "{}", "kw" => "k", _ => "ab" }
+}
+
+priv fn comp_kind(kind: str) -> str {
+    match kind { "snip" => "snippet", "kw" => "keyword", _ => "word" }
+}
 
 /// FNV-1a over the line bytes and its span boundaries/tones; never 0 (0 disables memo).
 @overflow(wrap)
