@@ -20,6 +20,8 @@ pub enum Msg {
     Pick(u64)
     Enter
     Escape
+    CompMove(i64)
+    CompClose
     /// JSON from `fs.js` (folder opened, file saved, caret moved, notes).
     Inbox(str)
 }
@@ -55,6 +57,7 @@ priv fn persist(s: State, mut cmds: web.Cmds<Msg>) {
 }
 
 priv fn open_palette(mut s: State, mode: PalMode, mut cmds: web.Cmds<Msg>) {
+    s.close_completion()
     s.pal = mode
     s.sel = 0u64
     s.note = ""
@@ -125,8 +128,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             s.edit(move text)
             if s.active.starts_with("b:") { persist(s, mut cmds) }
         },
-        .Open(id) => { s.open(id); persist(s, mut cmds) },
-        .Close(id) => { s.close(id); persist(s, mut cmds) },
+        .Open(id) => { s.close_completion(); s.open(id); persist(s, mut cmds) },
+        .Close(id) => { s.close_completion(); s.close(id); persist(s, mut cmds) },
         .ToggleDir(id) => s.toggle_dir(id),
         .Sidebar => s.sidebar = !s.sidebar,
         .Palette(mode) => open_palette(mut s, mode, mut cmds),
@@ -163,6 +166,17 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             }
         },
         .Escape => { if !(s.pal is .Closed) { close_palette(mut s, mut cmds) } },
+        .CompMove(d) => {
+            let n = s.comp.len()
+            if n > 0u64 {
+                s.comp_sel = if d < 0i64 {
+                    if s.comp_sel == 0u64 { n - 1u64 } else { s.comp_sel - 1u64 }
+                } else {
+                    if s.comp_sel + 1u64 >= n { 0u64 } else { s.comp_sel + 1u64 }
+                }
+            }
+        },
+        .CompClose => s.close_completion(),
         .Inbox(raw) => {
             let .Ok(m) = try { std.json.decode<Inbound>(raw)? } else { return }
             match m.t {
@@ -178,7 +192,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
                         if s.delete() { persist(s, mut cmds) }
                     }
                 },
-                "caret" => { s.line = m.line; s.col = m.col },
+                // `text` is the word before the caret right after typing, "" after other caret moves.
+                "caret" => { s.line = m.line; s.col = m.col; s.set_completion(m.text) },
                 "note" => s.note = m.name.clone(),
                 _ => (),
             }
@@ -201,6 +216,11 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
         sub.shortcut("ArrowUp", .Move(-1i64), web.ShortcutOptions { ignore_inputs: false })
         sub.shortcut("Enter", .Enter, web.ShortcutOptions { ignore_inputs: false })
         sub.shortcut("Escape", .Escape, web.ShortcutOptions { ignore_inputs: false })
+    } else if !s.comp.is_empty() {
+        // Tab/Enter accept in fs.js, which inserts with native undo.
+        sub.shortcut("ArrowDown", .CompMove(1i64), web.ShortcutOptions { ignore_inputs: false })
+        sub.shortcut("ArrowUp", .CompMove(-1i64), web.ShortcutOptions { ignore_inputs: false })
+        sub.shortcut("Escape", .CompClose, web.ShortcutOptions { ignore_inputs: false })
     }
 }
 

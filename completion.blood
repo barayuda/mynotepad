@@ -1,0 +1,166 @@
+/// Code completion (IntelliSense level 1): snippets, language keywords and words from open tabs.
+/// fs.js sends the word before the caret after each keystroke and inserts the picked item.
+namespace mynotepad
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct Sugg {
+    pub label: str = ""
+    /// Replaces the typed prefix. "$0" marks the caret; new lines get the line's indent (fs.js).
+    pub insert: str = ""
+    /// "snip", "kw" or "word"; also the CSS class suffix.
+    pub kind: str = ""
+}
+
+priv const COMP_MAX: u64 = 8u64
+// shortcut: stops collecting words after this many candidates; fine for notes-sized files.
+priv const COMP_SCAN_MAX: u64 = 300u64
+
+/// ASCII identifier byte. shortcut: non-ASCII letters never complete; extend with UTF-8 decoding if needed.
+pub fn is_word_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+}
+
+priv fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+priv fn lower(b: u8) -> u8 { if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b } }
+
+/// Candidates must start with the prefix's first letter (case-insensitive), like VS Code.
+priv fn same_first(word: str, prefix: str) -> bool {
+    word.len() > 0u64 && lower(word.byte(0u64)) == lower(prefix.byte(0u64))
+}
+
+priv fn kw_list(label: str) -> str {
+    match label {
+        "Go" => "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false string int int64 uint64 float64 bool byte rune error any append cap close copy delete len make new panic recover",
+        "JavaScript" | "JavaScript JSX" | "TypeScript" | "TypeScript JSX" => "async await break case catch class const continue debugger default delete do else export extends false finally for function if import in instanceof let new null return static super switch this throw true try typeof undefined var void while yield interface type enum implements readonly keyof console document window",
+        "Python" => "and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield print range len self",
+        "Rust" => "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while Some None Ok Err Option Result Vec String",
+        "Blood" => "pub priv fn let if else match for in while return namespace struct enum test assert true false move mut str bool u8 u64 i64 Vec Option Some None",
+        "SQL" => "SELECT FROM WHERE AND OR NOT INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE INDEX DROP ALTER JOIN LEFT INNER ON GROUP BY ORDER LIMIT OFFSET HAVING DISTINCT AS NULL COUNT",
+        "Shell" => "if then else elif fi for while do done case esac function return local export echo exit",
+        _ => "",
+    }
+}
+
+priv fn snip(mut out: Vec<Sugg>, label: str, insert: str) {
+    out.push(Sugg { label: label.clone(), insert: insert.clone(), kind: "snip" })
+}
+
+pub fn snippets(label: str) -> Vec<Sugg> {
+    let out: Vec<Sugg> = []
+    match label {
+        "Go" => {
+            snip(mut out, "iferr", "if err != nil {\n    return err$0\n}")
+            snip(mut out, "func", "func $0() {\n}")
+            snip(mut out, "forr", "for i, v := range $0 {\n}")
+            snip(mut out, "main", "func main() {\n    $0\n}")
+            snip(mut out, "test", "func Test$0(t *testing.T) {\n}")
+        },
+        "JavaScript" | "JavaScript JSX" | "TypeScript" | "TypeScript JSX" => {
+            snip(mut out, "function", "function $0() {\n}")
+            snip(mut out, "log", "console.log($0)")
+            snip(mut out, "forof", "for (const item of $0) {\n}")
+            snip(mut out, "trycatch", "try {\n    $0\n} catch (err) {\n}")
+        },
+        "Python" => {
+            snip(mut out, "def", "def $0():\n    pass")
+            snip(mut out, "ifmain", "if __name__ == \"__main__\":\n    $0")
+            snip(mut out, "for", "for item in $0:\n    pass")
+        },
+        _ => (),
+    }
+    out
+}
+
+/// Ranked suggestions for `prefix` in the active file; empty for prose files and short prefixes.
+pub fn completions(s: State, prefix: str) -> Vec<Sugg> {
+    let none: Vec<Sugg> = []
+    if prefix.len() < 2u64 || !is_word_byte(prefix.byte(0u64)) || is_digit(prefix.byte(0u64)) { return none }
+    let .Some(ai) = s.find(s.active) else { return none }
+    let (_lx, label) = lang_of(s.files[ai].path)
+    // Like VS Code's defaults: no automatic suggestions while writing prose.
+    if label == "Plain Text" || label == "Markdown" { return none }
+
+    let cands: Vec<Sugg> = []
+    for sn in move snippets(label) {
+        if same_first(sn.label, prefix) { cands.push(move sn) }
+    }
+    for k in kw_list(label).split(" ") {
+        if k != prefix && same_first(k, prefix) {
+            cands.push(Sugg { label: k.clone(), insert: k.clone(), kind: "kw" })
+        }
+    }
+    for id in s.tabs {
+        let .Some(fi) = s.find(id) else { continue }
+        let t = s.files[fi].text
+        let n = t.len()
+        let at: u64 = 0u64
+        while at < n && cands.len() < COMP_SCAN_MAX {
+            if !is_word_byte(t.byte(at)) { at += 1u64; continue }
+            let start = at
+            while at < n && is_word_byte(t.byte(at)) { at += 1u64 }
+            if at - start < 3u64 || is_digit(t.byte(start)) { continue }
+            if lower(t.byte(start)) != lower(prefix.byte(0u64)) { continue }
+            // Part of a non-ASCII word (e.g. "café" would give "caf"): skip it.
+            if (start > 0u64 && t.byte(start - 1u64) >= 128u8) || (at < n && t.byte(at) >= 128u8) { continue }
+            let w = t[start..at]
+            if w == prefix { continue }
+            let dup = for c in cands {
+                if c.kind != "snip" && c.label == w { break true }
+            } else { false }
+            if !dup { cands.push(Sugg { label: w.clone(), insert: w.clone(), kind: "word" }) }
+        }
+    }
+    rank_suggs(move cands, prefix)
+}
+
+/// Fuzzy-ranks candidates (best first, ties keep snippet > keyword > word order), keeps COMP_MAX.
+priv fn rank_suggs(move cands: Vec<Sugg>, prefix: str) -> Vec<Sugg> {
+    let m = fuzzy.Matcher.new(.Smart)
+    let scored: Vec<(i64, Sugg)> = []
+    for c in move cands {
+        if m.score_only(std.bytes.of_str(prefix), std.bytes.of_str(c.label)) is .Some(sc) {
+            scored.push((sc, move c))
+            let at: u64 = scored.len() - 1u64
+            while at > 0u64 && scored[at - 1u64].0 < sc {
+                scored.swap(at - 1u64, at)
+                at -= 1u64
+            }
+        }
+    }
+    let out: Vec<Sugg> = []
+    for p in move scored {
+        if out.len() >= COMP_MAX { break }
+        out.push(move p.1)
+    }
+    out
+}
+
+/// True when `word` is already a whole keyword or snippet name, so Enter should end the line.
+pub fn is_complete_word(label: str, word: str) -> bool {
+    for k in kw_list(label).split(" ") {
+        if k == word { return true }
+    }
+    for sn in snippets(label) {
+        if sn.label == word { return true }
+    }
+    false
+}
+
+pub fn State.set_completion(mut s: State, prefix: str) {
+    s.comp = completions(s, prefix)
+    s.comp_prefix = if s.comp.is_empty() { "" } else { prefix.clone() }
+    s.comp_sel = 0u64
+    s.comp_exact = false
+    if !s.comp.is_empty() && s.find(s.active) is .Some(i) {
+        let (_lx, label) = lang_of(s.files[i].path)
+        s.comp_exact = is_complete_word(label, prefix)
+    }
+}
+
+pub fn State.close_completion(mut s: State) {
+    s.comp = []
+    s.comp_prefix = ""
+    s.comp_sel = 0u64
+    s.comp_exact = false
+}

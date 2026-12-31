@@ -260,3 +260,111 @@ test "window title names the active file" {
     s.active = ""
     assert title_of(s) == "mynotepad"
 }
+
+priv fn caret_at(prefix: str) -> Msg {
+    .Inbox("{\"t\":\"caret\",\"name\":\"\",\"text\":\"${prefix}\",\"line\":4,\"col\":4,\"files\":[]}")
+}
+
+priv fn comp_labels(s: State) -> str {
+    let out = ""
+    for c in s.comp { out.push("${c.kind}:${c.label} ") }
+    out
+}
+
+test "completion offers snippets, keywords and words from open files" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.open("b:src/main.go")
+    s.edit("package main\n\nfunc handleRequest() {}\nfu")
+    on(mut s, caret_at("fu"), mut cmds)
+    let got = comp_labels(s)
+    assert got.contains("snip:func ")
+    assert got.contains("kw:func ")
+    on(mut s, caret_at("han"), mut cmds)
+    assert comp_labels(s) == "word:handleRequest "
+    assert s.comp_prefix == "han"
+    // The whole word is already typed: nothing to offer.
+    on(mut s, caret_at("handleRequest"), mut cmds)
+    assert s.comp.is_empty()
+}
+
+test "completion stays closed for prose, one letter, numbers and caret moves" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.open("b:README.md")
+    s.edit("package parse")
+    on(mut s, caret_at("pa"), mut cmds)
+    assert s.comp.is_empty()
+    s.open("b:src/main.go")
+    s.edit("package parse 1234")
+    on(mut s, caret_at("p"), mut cmds)
+    assert s.comp.is_empty()
+    on(mut s, caret_at("12"), mut cmds)
+    assert s.comp.is_empty()
+    on(mut s, caret_at("pa"), mut cmds)
+    assert !s.comp.is_empty()
+    // fs.js sends an empty prefix when the caret moved without typing.
+    on(mut s, caret_at(""), mut cmds)
+    assert s.comp.is_empty()
+}
+
+test "completion words come from open tabs only, once each, capped" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.open("b:src/util/str.go")
+    s.edit("zzOnlyInClosedTab")
+    s.close("b:src/util/str.go")
+    s.open("b:src/main.go")
+    s.edit("zzA zzA zzB zzC zzD zzE zzF zzG zzH zzI zzJ")
+    on(mut s, caret_at("zz"), mut cmds)
+    let got = comp_labels(s)
+    assert !got.contains("zzOnlyInClosedTab")
+    assert s.comp.len() == 8u64
+    assert got.starts_with("word:zzA word:zzB ")
+}
+
+test "completion selection wraps and closes on Escape, palette and tab switch" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.open("b:src/main.go")
+    s.edit("alphaOne alphaTwo alphaThree")
+    on(mut s, caret_at("alph"), mut cmds)
+    assert s.comp.len() == 3u64 && s.comp_sel == 0u64
+    on(mut s, .CompMove(-1i64), mut cmds)
+    assert s.comp_sel == 2u64
+    on(mut s, .CompMove(1i64), mut cmds)
+    assert s.comp_sel == 0u64
+    on(mut s, .CompClose, mut cmds)
+    assert s.comp.is_empty()
+    on(mut s, caret_at("alph"), mut cmds)
+    on(mut s, .Palette(.Commands), mut cmds)
+    assert s.comp.is_empty()
+    on(mut s, .Escape, mut cmds)
+    on(mut s, caret_at("alph"), mut cmds)
+    on(mut s, .Open("b:README.md"), mut cmds)
+    assert s.comp.is_empty()
+}
+
+test "a complete keyword or snippet name is marked so Enter makes a new line" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    let _ = s.create("a.py")
+    s.edit("x = 1\n")
+    on(mut s, caret_at("for"), mut cmds)
+    assert comp_labels(s).contains("snip:for ")
+    assert s.comp_exact
+    on(mut s, caret_at("fo"), mut cmds)
+    assert !s.comp.is_empty()
+    assert !s.comp_exact
+}
+
+test "words touching non-ASCII letters are not cut into suggestions" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.open("b:src/main.go")
+    s.edit("café caffeine")
+    on(mut s, caret_at("ca"), mut cmds)
+    let got = comp_labels(s)
+    assert got.contains("word:caffeine ")
+    assert !got.contains("word:caf ")
+}

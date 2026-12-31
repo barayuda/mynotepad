@@ -1,5 +1,6 @@
 // Browser-only glue for mynotepad. The editor itself is Blood (app.wasm); this file does what
-// Blood's zero-import wasm cannot: File System Access API, downloads, Tab indent, caret position.
+// Blood's zero-import wasm cannot: File System Access API, downloads, Tab indent, caret position,
+// and inserting picked completions with native undo.
 // JS -> Blood: write JSON into the hidden #bw-inbox field and fire `input` (see Msg.Inbox).
 
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", "target", ".next", ".venv", "__pycache__", ".blood"]);
@@ -141,6 +142,17 @@ document.addEventListener("keydown", (e) => {
     if (item) run(item.dataset.js);
     return;
   }
+  // Completion list open (Blood handles arrows and Escape): Tab or Enter accepts the active item.
+  if ((e.key === "Tab" || e.key === "Enter") && !mod && !e.altKey && !e.shiftKey && !e.isComposing &&
+      e.target === editor()) {
+    const item = document.querySelector(".comp-item.is-active");
+    // After a whole keyword such as `for`, Enter ends the line; Tab still accepts.
+    if (item && !(e.key === "Enter" && item.closest(".comp[data-exact]"))) {
+      e.preventDefault();
+      e.stopPropagation();
+      return accept(item);
+    }
+  }
   if (e.key === "Tab" && !mod && !e.altKey && e.target === editor()) {
     e.preventDefault();
     if (e.shiftKey) return; // shortcut: no outdent yet
@@ -149,17 +161,60 @@ document.addEventListener("keydown", (e) => {
   }
 }, true);
 
+// Replaces the typed word with the item's text: "$0" marks the caret, new lines keep the indent.
+function accept(item) {
+  const ed = editor();
+  const list = item.closest(".comp");
+  if (!ed || !list) return;
+  const end = ed.selectionStart;
+  // Measure the word now: the list may lag behind fast typing by one caret report.
+  const start = end - (ed.value.slice(0, end).match(/[A-Za-z0-9_]+$/) || [""])[0].length;
+  const lineStart = ed.value.lastIndexOf("\n", start - 1) + 1;
+  const indent = ed.value.slice(lineStart).match(/^[ \t]*/)[0];
+  let text = item.dataset.insert.replace(/\n/g, "\n" + indent);
+  const mark = text.indexOf("$0");
+  text = text.replace("$0", "");
+  ed.setSelectionRange(start, end);
+  document.execCommand("insertText", false, text); // keeps native undo; fires `input` -> Blood
+  if (mark >= 0) ed.setSelectionRange(start + mark, start + mark);
+  typed = false; // the next caret report closes the list instead of reopening it
+  lastCaret = "";
+}
+
+// Keep focus in the editor when clicking a suggestion.
+document.addEventListener("mousedown", (e) => {
+  const item = e.target.closest?.(".comp-item");
+  if (!item || e.button !== 0) return;
+  e.preventDefault();
+  accept(item);
+});
+
+// Suggestions open after typing (and stay open on Backspace), never after plain caret moves.
+let typed = false;
+document.addEventListener("input", (e) => {
+  if (e.target !== editor()) return;
+  typed = e.inputType === "insertText" ||
+    (e.inputType === "deleteContentBackward" && !!document.querySelector(".comp"));
+}, true);
+
 let lastCaret = "";
 document.addEventListener("selectionchange", () => {
   const ed = editor();
   if (!ed || document.activeElement !== ed) return;
-  const before = ed.value.slice(0, ed.selectionStart);
+  const pos = ed.selectionStart;
+  const before = ed.value.slice(0, pos);
   const line = before.split("\n").length;
-  const col = ed.selectionStart - before.lastIndexOf("\n");
+  const col = pos - before.lastIndexOf("\n");
+  // Only complete at the end of a word, with nothing selected.
+  const wasTyped = typed;
+  typed = false;
+  const word = wasTyped && pos === ed.selectionEnd && !/[A-Za-z0-9_]/.test(ed.value[pos] || "")
+    ? (before.match(/[A-Za-z0-9_]+$/) || [""])[0] : "";
+  // Blood's re-render fires a second selectionchange at the same spot; it must not close the list.
   const key = `${ed.dataset.path}:${line}:${col}`;
-  if (key === lastCaret) return;
+  if (key === lastCaret && !wasTyped) return;
   lastCaret = key;
-  send({ t: "caret", line, col });
+  send({ t: "caret", line, col, text: word });
 });
 
 // blood-web ignores localStorage errors; surface a full quota instead of claiming "Saved".
