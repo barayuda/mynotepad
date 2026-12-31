@@ -1,6 +1,5 @@
-# Builds the Blood wasm app and deploys dist/ to Netlify.
-# Pull requests get a draft (preview) deploy; pushes to main go to production.
-# Netlify's own build image has no Blood toolchain, so the build happens here.
+# Builds the Blood wasm app. On main, publishes dist/ to the `deploy` branch,
+# which Netlify serves as-is (Netlify's build image has no Blood toolchain).
 name: build-deploy
 
 on:
@@ -10,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # push to the deploy branch (main only)
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -18,7 +17,6 @@ concurrency:
 
 env:
   BLOOD_VERSION: 0.0.28
-  NETLIFY_CLI_VERSION: 27.33.0
   # sha256 of blood-lang.org/install.sh as reviewed on 2026-12-31; update when the installer changes.
   BLOOD_INSTALL_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
 
@@ -29,7 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
+          # Credentials are kept only on main, where the deploy branch is pushed.
+          persist-credentials: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
       - name: Install clang and wasm-ld
         run: |
@@ -58,21 +57,6 @@ jobs:
       - name: Check, lint, test and build
         run: ./scripts/build.sh
 
-      - name: Deploy preview (pull request)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-        run: |
-          npx --yes "netlify-cli@${NETLIFY_CLI_VERSION}" deploy --dir dist --no-build \
-            --alias "pr-${{ github.event.pull_request.number }}" \
-            --message "PR #${{ github.event.pull_request.number }} ${{ github.sha }}"
-
-      - name: Deploy production (main)
+      - name: Publish dist/ to the deploy branch (main)
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-        run: |
-          npx --yes "netlify-cli@${NETLIFY_CLI_VERSION}" deploy --prod --dir dist --no-build \
-            --message "main ${{ github.sha }}"
+        run: ./scripts/publish.sh

@@ -8,3 +8,6 @@
 *.obj
 /mynotepad
 /dist
+
+# Local Netlify folder
+.netlify

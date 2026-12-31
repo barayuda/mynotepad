@@ -1,4 +1,0 @@
-# dist/ is built in GitHub Actions (Netlify's image has no Blood toolchain) and deployed with the CLI.
-# Response headers live in web/_headers so they ship inside dist/.
-[build]
-  publish = "dist"
