@@ -1,0 +1,117 @@
+/// Command palette entries, fuzzy ranking, and language detection for highlighting.
+namespace mynotepad
+
+@derive(Eq, Show)
+pub struct Item {
+    pub id: str
+    pub label: str
+    pub detail: str
+    /// Non-empty when `fs.js` must run the action (it needs a user gesture or browser APIs).
+    pub js: str
+}
+
+pub fn commands() -> Vec<Item> {
+    [
+        Item { id: "new", label: "File: New File…", detail: "", js: "" },
+        Item { id: "goto", label: "Go to File…", detail: "Cmd/Ctrl+P", js: "" },
+        Item { id: "open-folder", label: "File: Open Folder…", detail: "Chrome/Edge", js: "open-folder" },
+        Item { id: "save", label: "File: Save to Disk", detail: "Cmd/Ctrl+S", js: "save" },
+        Item { id: "download", label: "File: Download", detail: "", js: "download" },
+        Item { id: "rename", label: "File: Rename…", detail: "browser files", js: "" },
+        Item { id: "delete", label: "File: Delete", detail: "browser files", js: "" },
+        Item { id: "close", label: "View: Close Editor", detail: "", js: "" },
+        Item { id: "sidebar", label: "View: Toggle Sidebar", detail: "Cmd/Ctrl+B", js: "" },
+    ]
+}
+
+/// Ranks `items` by fuzzy score against `query` (best first), dropping non-matches.
+pub fn rank(move items: Vec<Item>, query: str) -> Vec<Item> {
+    let q = query.trim()
+    if q.is_empty() { return items }
+    let m = fuzzy.Matcher.new(.Smart)
+    let scored: Vec<(i64, Item)> = []
+    for it in move items {
+        if m.score_only(std.bytes.of_str(q), std.bytes.of_str(it.label)) is .Some(sc) {
+            // Bubble back so equal scores keep their original order.
+            scored.push((sc, move it))
+            let at: u64 = scored.len() - 1u64
+            while at > 0u64 && scored[at - 1u64].0 < sc {
+                scored.swap(at - 1u64, at)
+                at -= 1u64
+            }
+        }
+    }
+    let out: Vec<Item> = []
+    for p in move scored { out.push(move p.1) }
+    out
+}
+
+pub fn palette_items(s: State) -> Vec<Item> {
+    match s.pal {
+        .Commands => rank(commands(), s.query),
+        .Files => {
+            let items: Vec<Item> = []
+            for f in s.files {
+                let src = if f.disk { s.folder.clone() } else { "browser" }
+                items.push(Item { id: f.id(), label: f.path.clone(), detail: src, js: "" })
+            }
+            rank(move items, s.query)
+        },
+        _ => [],
+    }
+}
+
+/// Lexer name and display label for a path's extension.
+pub fn lang_of(path: str) -> (str, str) {
+    let name = base_name(path)
+    let parts = name.split(".")
+    let ext = if parts.len() > 1u64 { std.text.ascii_lower_str(parts[parts.len() - 1u64]) } else { "" }
+    match ext {
+        "md" | "markdown" => ("plain", "Markdown"),
+        "txt" | "" => ("plain", "Plain Text"),
+        "go" => ("generic", "Go"),
+        "html" | "htm" | "xml" | "svg" => ("generic", "HTML"),
+        "css" | "scss" => ("generic", "CSS"),
+        "java" => ("generic", "Java"),
+        "rb" => ("generic", "Ruby"),
+        "php" => ("generic", "PHP"),
+        "blood" => ("blood", "Blood"),
+        "rs" => ("rs", "Rust"),
+        "swift" => ("swift", "Swift"),
+        "kt" | "kts" => ("kotlin", "Kotlin"),
+        "js" | "mjs" | "cjs" => ("js", "JavaScript"),
+        "jsx" => ("jsx", "JavaScript JSX"),
+        "ts" | "mts" => ("ts", "TypeScript"),
+        "tsx" => ("tsx", "TypeScript JSX"),
+        "py" => ("python", "Python"),
+        "sh" | "bash" | "zsh" => ("shell", "Shell"),
+        "json" | "jsonc" => ("json", "JSON"),
+        "c" | "h" => ("c", "C"),
+        "cpp" | "cc" | "hpp" => ("cpp", "C++"),
+        "sql" => ("sql", "SQL"),
+        "yaml" | "yml" => ("yaml", "YAML"),
+        "toml" => ("toml", "TOML"),
+        "diff" | "patch" => ("diff", "Diff"),
+        _ => ("generic", ext.clone()),
+    }
+}
+
+pub fn tone_class(t: syntax.Tone) -> str {
+    match t {
+        .Keyword => "t-kw",
+        .StringLit => "t-str",
+        .Comment => "t-cm",
+        .Number => "t-num",
+        .Type => "t-ty",
+        .Function => "t-fn",
+        .Property => "t-prop",
+        .Parameter | .Variable => "t-var",
+        .Constant => "t-const",
+        .Operator => "t-op",
+        .Punctuation => "t-pun",
+        .Addition => "t-add",
+        .Deletion => "t-del",
+        .Info => "t-info",
+        _ => "",
+    }
+}

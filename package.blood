@@ -1,0 +1,9 @@
+Package {
+    name: "mynotepad"
+    version: "0.1.0"
+    entry: "mynotepad.bw_call"
+    src: "."
+    caps: []
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "423c15a8ccf97de23b2a6db472fd9088d42d9a9e", path: "pkg/web" } }, Dep { name: "syntax", source: .Blood }, Dep { name: "fuzzy", source: .Blood }]
+}
