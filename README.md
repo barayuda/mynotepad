@@ -4,6 +4,7 @@ A small VS Code-style editor for the browser. The editor is written in [Blood](h
 
 - Explorer with folders, tabs, syntax highlighting, line numbers
 - Command palette (`Cmd/Ctrl+Shift+P`), go to file (`Cmd/Ctrl+P`), toggle sidebar (`Cmd/Ctrl+B`)
+- Color themes: mynotepad Dark, mynotepad Light, Paper, High Contrast, Classic Dark. The default follows the OS light/dark setting (palette: "Preferences: Color Theme")
 - Files you create are saved in the browser (localStorage, about 5 MB)
 - **Open Folder…** edits files on disk (`Cmd/Ctrl+S` saves). Needs Chrome or Edge (File System Access API)
 
@@ -26,7 +27,7 @@ python3 -m http.server 8787 --directory dist     # open http://127.0.0.1:8787
 | `draw.blood` | The view (activity bar, explorer, tabs, editor, status bar, palette) |
 | `app.blood` | Messages, update logic, shortcuts, wasm export `bw_call` |
 | `app_tests.blood` | Blood tests (`blood test`) |
-| `web/` | `index.html`, `style.css`, `_headers`, `netlify.toml` (for the deploy branch), `fs.js` (disk access, downloads, Tab key, caret) and the vendored blood-web runtime in `web/bw/` (commit `423c15a8`) |
+| `web/` | `index.html`, `style.css` (theme tokens per `[data-theme]`), `theme.js` (applies the theme before first paint), `logo.svg`, `favicon.svg`, `_headers`, `netlify.toml` (for the deploy branch), `fs.js` (disk access, downloads, Tab key, caret) and the vendored blood-web runtime in `web/bw/` (commit `423c15a8`) |
 
 The editor is a transparent `<textarea>` under a highlighted `<pre>`. `fs.js` talks to Blood by writing JSON into the hidden `#bw-inbox` field (see `Msg.Inbox`).
 

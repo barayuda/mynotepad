@@ -21,7 +21,27 @@ pub fn commands() -> Vec<Item> {
         Item { id: "delete", label: "File: Delete", detail: "browser files", js: "delete" },
         Item { id: "close", label: "View: Close Editor", detail: "", js: "" },
         Item { id: "sidebar", label: "View: Toggle Sidebar", detail: "Cmd/Ctrl+B", js: "" },
+        Item { id: "theme", label: "Preferences: Color Theme", detail: "", js: "" },
     ]
+}
+
+/// Theme ids match `[data-theme]` blocks in web/style.css. "" follows the OS setting.
+pub fn themes() -> Vec<Item> {
+    [
+        Item { id: "theme:", label: "System (mynotepad Dark / Light)", detail: "", js: "" },
+        Item { id: "theme:mn-dark", label: "mynotepad Dark", detail: "", js: "" },
+        Item { id: "theme:mn-light", label: "mynotepad Light", detail: "", js: "" },
+        Item { id: "theme:paper", label: "Paper", detail: "", js: "" },
+        Item { id: "theme:hc", label: "High Contrast", detail: "", js: "" },
+        Item { id: "theme:classic", label: "Classic Dark", detail: "", js: "" },
+    ]
+}
+
+pub fn is_theme(id: str) -> bool {
+    for t in themes() {
+        if t.id == "theme:${id}" { return true }
+    }
+    false
 }
 
 /// Ranks `items` by fuzzy score against `query` (best first), dropping non-matches.
@@ -54,6 +74,15 @@ pub fn palette_items(s: State) -> Vec<Item> {
             for f in s.files {
                 let src = if f.disk { s.folder.clone() } else { "browser" }
                 items.push(Item { id: f.id(), label: f.path.clone(), detail: src, js: "" })
+            }
+            rank(move items, s.query)
+        },
+        .Themes => {
+            let items: Vec<Item> = []
+            let cur = "theme:${s.theme}"
+            for t in move themes() {
+                let detail = if t.id == cur { "current" } else { "" }
+                items.push(Item { id: t.id.clone(), label: t.label.clone(), detail, js: "" })
             }
             rank(move items, s.query)
         },

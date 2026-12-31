@@ -3,9 +3,12 @@ namespace mynotepad
 
 pub fn store_key() -> str { "mynotepad:v1" }
 pub fn backup_key() -> str { "mynotepad:v1:backup" }
+/// Read by web/fs.js before the wasm loads, so the page paints in the right theme.
+pub fn theme_key() -> str { "mynotepad:theme" }
 
 pub enum Msg {
     Loaded(Option<str>)
+    ThemeLoaded(Option<str>)
     Edit(str)
     Open(str)
     Close(str)
@@ -36,12 +39,19 @@ pub fn init(move _p: ()) -> State { State {} }
 
 priv fn mount(mut _s: State, _env: web.Env, mut cmds: web.Cmds<Msg>) {
     cmds.storage_get(store_key())
+    cmds.storage_get(theme_key())
+}
+
+pub fn title_of(s: State) -> str {
+    if s.find(s.active) is .Some(i) { "${base_name(s.files[i].path)} — mynotepad" } else { "mynotepad" }
 }
 
 // shortcut: rewrites the whole browser snapshot on every change; fine for notes-sized
 // workspaces, switch to per-file keys or IndexedDB if files grow past ~1 MB.
 priv fn persist(s: State, mut cmds: web.Cmds<Msg>) {
-    if s.loaded { cmds.storage_set(store_key(), s.snapshot()) }
+    if !s.loaded { return }
+    cmds.storage_set(store_key(), s.snapshot())
+    cmds.set_title(title_of(s))
 }
 
 priv fn open_palette(mut s: State, mode: PalMode, mut cmds: web.Cmds<Msg>) {
@@ -51,6 +61,12 @@ priv fn open_palette(mut s: State, mode: PalMode, mut cmds: web.Cmds<Msg>) {
     s.query = ""
     if mode is .Rename {
         if s.find(s.active) is .Some(i) { s.query = s.files[i].path.clone() }
+    }
+    if mode is .Themes {
+        let items = palette_items(s)
+        for i in 0..items.len() {
+            if items[i].detail == "current" { s.sel = i }
+        }
     }
     cmds.focus_target(.Select(".pal-input"))
 }
@@ -68,10 +84,18 @@ priv fn run_item(mut s: State, it: Item, mut cmds: web.Cmds<Msg>) {
         persist(s, mut cmds)
         return
     }
+    if s.pal is .Themes {
+        // fs.js applies the theme when this key is written.
+        s.theme = it.id[6u64..it.id.len()].clone()
+        cmds.storage_set(theme_key(), s.theme)
+        close_palette(mut s, mut cmds)
+        return
+    }
     match it.id {
         "new" => { open_palette(mut s, .NewFile, mut cmds); return },
         "goto" => { open_palette(mut s, .Files, mut cmds); return },
         "rename" => { open_palette(mut s, .Rename, mut cmds); return },
+        "theme" => { open_palette(mut s, .Themes, mut cmds); return },
         "sidebar" => s.sidebar = !s.sidebar,
         "close" => { let id = s.active.clone(); s.close(id) },
         _ => (),
@@ -90,6 +114,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
                 if stored is .Some(raw) { cmds.storage_set(backup_key(), raw) }
                 s.note = "Stored files were unreadable; a copy was kept in localStorage key ${backup_key()}"
             }
+            cmds.set_title(title_of(s))
+        },
+        .ThemeLoaded(stored) => {
+            let t = stored ?? ""
+            s.theme = if is_theme(t) { t } else { "" }
         },
         .Edit(text) => {
             s.edit(move text)
@@ -158,6 +187,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
 
 pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.storage(store_key()) { move o => .Loaded(move o) }
+    sub.storage(theme_key()) { move o => .ThemeLoaded(move o) }
     let mods: Vec<(bool, bool)> = [(true, false), (false, true)]
     for m in mods {
         let (meta, ctrl) = m
