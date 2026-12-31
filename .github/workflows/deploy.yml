@@ -1,0 +1,62 @@
+# Builds the Blood wasm app. On main, publishes dist/ to the `deploy` branch,
+# which Netlify serves as-is (Netlify's build image has no Blood toolchain).
+name: build-deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # push to the deploy branch (main only)
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.28
+  # sha256 of blood-lang.org/install.sh as reviewed on 2026-12-31; update when the installer changes.
+  BLOOD_INSTALL_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Credentials are kept only on main, where the deploy branch is pushed.
+          persist-credentials: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+
+      - name: Install clang and wasm-ld
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 lld-18
+          echo "BLOOD_CC=clang-18" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=wasm-ld-18" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.blood
+            ~/.cache/blood
+          key: blood-${{ env.BLOOD_VERSION }}-${{ hashFiles('package.blood', 'package.lock') }}
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        run: |
+          if [ ! -x "$HOME/.blood/bin/blood" ]; then
+            # The installer verifies the archive against SHA256SUMS.txt before extracting.
+            curl -fsSL https://blood-lang.org/install.sh -o "$RUNNER_TEMP/blood-install.sh"
+            echo "${BLOOD_INSTALL_SHA256}  $RUNNER_TEMP/blood-install.sh" | sha256sum -c -
+            sh "$RUNNER_TEMP/blood-install.sh" --version "$BLOOD_VERSION"
+          fi
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Check, lint, test and build
+        run: ./scripts/build.sh
+
+      - name: Publish dist/ to the deploy branch (main)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: ./scripts/publish.sh

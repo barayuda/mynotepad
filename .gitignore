@@ -1,0 +1,13 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/mynotepad
+/dist
+
+# Local Netlify folder
+.netlify

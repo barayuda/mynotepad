@@ -1,0 +1,217 @@
+namespace mynotepad
+
+priv fn sample() -> State {
+    let s = State {}
+    s.restore(.None)
+    let _ = s.create("src/main.go")
+    let _ = s.create("src/util/str.go")
+    let _ = s.create("README.md")
+    s
+}
+
+priv fn row_names(rows: Vec<Row>) -> str {
+    let out = ""
+    for r in rows {
+        out.push(if r.dir { "${r.name}/" } else { r.name.clone() })
+        out.push("@${r.depth} ")
+    }
+    out
+}
+
+test "restore without storage opens the welcome file" {
+    let s = State {}
+    s.restore(.None)
+    assert s.loaded
+    assert s.active == "b:welcome.md"
+    assert s.tabs.len() == 1u64
+}
+
+test "restore survives corrupt storage" {
+    let s = State {}
+    s.restore(.Some("{not json"))
+    assert s.active == "b:welcome.md"
+}
+
+test "tree rows list folders once, sorted, and hide collapsed folders" {
+    let s = sample()
+    assert row_names(tree_rows(s, false)) == "README.md@0 src/@0 main.go@1 util/@1 str.go@2 welcome.md@0 "
+    s.toggle_dir("b:src/util")
+    assert row_names(tree_rows(s, false)) == "README.md@0 src/@0 main.go@1 util/@1 welcome.md@0 "
+    s.toggle_dir("b:src")
+    assert row_names(tree_rows(s, false)) == "README.md@0 src/@0 welcome.md@0 "
+}
+
+test "create rejects bad and duplicate paths" {
+    let s = sample()
+    assert !s.create("")
+    assert !s.create("../x")
+    assert !s.create("a//b")
+    assert !s.create("/abs")
+    assert !s.create("README.md")
+    assert s.create("  notes/a.txt  ")
+    assert s.active == "b:notes/a.txt"
+}
+
+test "closing the active tab activates its neighbour" {
+    let s = sample()
+    // tabs: welcome, src/main.go, src/util/str.go, README.md
+    s.open("b:src/main.go")
+    s.close("b:src/main.go")
+    assert s.active == "b:src/util/str.go"
+    s.close("b:README.md")
+    assert s.active == "b:src/util/str.go"
+    s.close("b:src/util/str.go")
+    assert s.active == "b:welcome.md"
+    s.close("b:welcome.md")
+    assert s.active == ""
+}
+
+test "rename moves the tab and keeps text" {
+    let s = sample()
+    s.open("b:README.md")
+    s.edit("hello")
+    assert s.rename("docs/README.md")
+    assert s.active == "b:docs/README.md"
+    assert s.tabs.contains("b:docs/README.md")
+    assert !s.tabs.contains("b:README.md")
+    let .Some(i) = s.find("b:docs/README.md") else { assert false; return }
+    assert s.files[i].text == "hello"
+}
+
+test "snapshot round-trips browser files and skips disk files" {
+    let s = sample()
+    s.open("b:src/main.go")
+    s.edit("package main\n")
+    s.load_folder("proj", [SavedFile { path: "a.go", text: "x" }])
+    s.open("d:a.go")
+    let raw = s.snapshot()
+    let r = State {}
+    r.restore(.Some(raw))
+    assert r.files.len() == 4u64
+    assert r.find("d:a.go") is .None
+    let .Some(i) = r.find("b:src/main.go") else { assert false; return }
+    assert r.files[i].text == "package main\n"
+    // Disk tab was active, so no active browser tab is stored; the first tab is used.
+    assert r.active == "b:welcome.md"
+}
+
+test "editing a disk file marks it dirty until saved" {
+    let s = sample()
+    s.load_folder("proj", [SavedFile { path: "a.go", text: "x" }])
+    s.open("d:a.go")
+    s.edit("y")
+    let .Some(i) = s.find("d:a.go") else { assert false; return }
+    assert s.files[i].dirty
+    s.mark_saved("a.go", "y")
+    assert !s.files[i].dirty
+    assert !s.delete()
+}
+
+test "opening another folder replaces disk files and their tabs" {
+    let s = sample()
+    s.load_folder("one", [SavedFile { path: "a.go", text: "" }])
+    s.open("d:a.go")
+    s.load_folder("two", [SavedFile { path: "b.go", text: "" }])
+    assert s.find("d:a.go") is .None
+    assert s.find("d:b.go") is .Some(_)
+    assert !s.tabs.contains("d:a.go")
+    assert s.active.starts_with("b:")
+    assert s.folder == "two"
+}
+
+test "fuzzy ranking puts the best command first" {
+    let r = rank(commands(), "newfile")
+    assert r.len() > 0u64
+    assert r[0].id == "new"
+    assert rank(commands(), "zzzz").is_empty()
+    assert rank(commands(), "").len() == commands().len()
+}
+
+test "language detection by extension" {
+    assert lang_of("a/b/main.go").1 == "Go"
+    assert lang_of("x.TS").1 == "TypeScript"
+    assert lang_of("README").1 == "Plain Text"
+    assert lang_of("notes.md").0 == "plain"
+}
+
+test "inbox folder message loads files through on()" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .Inbox("{\"t\":\"folder\",\"name\":\"proj\",\"text\":\"\",\"line\":0,\"col\":0,\"files\":[{\"path\":\"x/y.go\",\"text\":\"package y\"}]}"), mut cmds)
+    assert s.folder == "proj"
+    assert s.find("d:x/y.go") is .Some(_)
+    on(mut s, .Inbox("{\"t\":\"caret\",\"name\":\"\",\"text\":\"\",\"line\":3,\"col\":7,\"files\":[]}"), mut cmds)
+    assert s.line == 3u64 && s.col == 7u64
+    on(mut s, .Inbox("garbage"), mut cmds)
+    assert s.line == 3u64
+}
+
+test "palette Enter creates a file in NewFile mode" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .Palette(.NewFile), mut cmds)
+    on(mut s, .Query("todo.txt"), mut cmds)
+    on(mut s, .Enter, mut cmds)
+    assert s.pal is .Closed
+    assert s.active == "b:todo.txt"
+}
+
+test "highlighter emits tone spans for Go via generic mode" {
+    let lx = syntax.start(lang_of("m.go").0)
+    let spans: Vec<syntax.Span> = []
+    syntax.lex_line(mut lx, "func main() { return 1 }", mut spans)
+    let toned: u64 = 0u64
+    for sp in spans {
+        if !tone_class(sp.tone).is_empty() { toned += 1u64 }
+    }
+    assert toned > 0u64
+}
+
+test "line revision changes with text and tone, never zero" {
+    let a: Vec<syntax.Span> = [syntax.Span { start: 0u64, end: 3u64, tone: .StringLit }]
+    let b: Vec<syntax.Span> = [syntax.Span { start: 0u64, end: 3u64, tone: .Variable }]
+    assert line_rev("abc", a) != line_rev("abc", b)
+    assert line_rev("abc", a) != line_rev("abd", a)
+    assert line_rev("", []) != 0u64
+}
+
+test "corrupt storage is backed up and reported, not silently replaced" {
+    let s = State {}
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .Loaded(.Some("{\"files\":[{\"path\":\"a.md\",\"te")), mut cmds)
+    assert !s.note.is_empty()
+    // One host command: the backup copy of the unreadable value.
+    assert cmds.host_count() == 1u64
+}
+
+test "saved clears dirty only when the written text is still current" {
+    let s = sample()
+    s.load_folder("proj", [SavedFile { path: "a.go", text: "x" }])
+    s.open("d:a.go")
+    s.edit("y")
+    s.edit("yz")
+    s.mark_saved("a.go", "y")
+    let .Some(i) = s.find("d:a.go") else { assert false; return }
+    assert s.files[i].dirty
+    s.mark_saved("a.go", "yz")
+    assert !s.files[i].dirty
+}
+
+test "a file and a folder cannot share a path" {
+    let s = sample()
+    // sample() has src/main.go and README.md
+    assert !s.create("src")
+    assert !s.create("README.md/x.txt")
+    assert s.create("srcx")
+    s.open("b:srcx")
+    assert !s.rename("src")
+    assert !s.rename("src/main.go")
+}
+
+test "delete arrives from fs.js after the user confirms" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.open("b:README.md")
+    on(mut s, .Inbox("{\"t\":\"delete\",\"name\":\"README.md\",\"text\":\"\",\"line\":0,\"col\":0,\"files\":[]}"), mut cmds)
+    assert s.find("b:README.md") is .None
+}

@@ -1,0 +1,217 @@
+/// The workbench view: activity bar, explorer, tabs, highlighted editor, status bar, palette.
+namespace mynotepad
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    v.div(class: "wb") { v =>
+        // fs.js warns before leaving the page while any disk file is unsaved.
+        for f in s.files {
+            if f.dirty { v.attr("data-dirty", "1"); break }
+        }
+        v.div(class: if s.sidebar { "main" } else { "main no-side" }) { v =>
+            activity_bar(s, mut v)
+            if s.sidebar { sidebar(s, mut v) }
+            v.div(class: "area") { v =>
+                tabs(s, mut v)
+                editor(s, mut v)
+            }
+        }
+        status_bar(s, mut v)
+        if !(s.pal is .Closed) { palette(s, mut v) }
+        // Hidden channel for fs.js -> Blood messages (see web/fs.js).
+        v.field("inbox", "inbox", "", bare: true, class: "inbox", attrs: [("id", "bw-inbox"), ("tabindex", "-1"), ("aria-hidden", "true")]) { move raw => .Inbox(move raw) }
+    }
+}
+
+priv fn activity_bar(s: State, mut v: web.View<Msg>) {
+    v.nav(class: "activity", label: "Activity") { v =>
+        v.button("act-files", "▤", .Sidebar, class: if s.sidebar { "act is-on" } else { "act" }, label: "Explorer (Cmd/Ctrl+B)")
+        v.button("act-goto", "⌕", .Palette(.Files), class: "act", label: "Go to File (Cmd/Ctrl+P)")
+        v.button("act-cmd", "⌘", .Palette(.Commands), class: "act", label: "Command Palette (Cmd/Ctrl+Shift+P)")
+    }
+}
+
+priv fn sidebar(s: State, mut v: web.View<Msg>) {
+    v.aside(class: "side", label: "Explorer") { v =>
+        v.div(class: "side-title") { v =>
+            v.span { v => v.text("EXPLORER") }
+            v.button("side-new", "+", .Palette(.NewFile), class: "icon-btn", label: "New File")
+        }
+        explorer_section(s, "BROWSER", false, mut v)
+        if !s.folder.is_empty() {
+            explorer_section(s, std.text.ascii_upper_str(s.folder), true, mut v)
+        } else {
+            v.el("button", web.Attrs { key: "open-folder", class: "open-folder" }) { v =>
+                v.attr("data-js", "open-folder")
+                v.text("Open Folder…")
+            }
+        }
+    }
+}
+
+priv fn explorer_section(s: State, title: str, disk: bool, mut v: web.View<Msg>) {
+    v.div(class: "sec-title") { v => v.text(title) }
+    v.ul(class: "tree", role: "tree") { v =>
+        for r in tree_rows(s, disk) {
+            let cls = if r.dir {
+                if s.collapsed.contains(r.id) { "row dir is-closed" } else { "row dir" }
+            } else if r.id == s.active { "row file is-active" } else { "row file" }
+            v.li(key: r.id, class: cls, role: "treeitem") { v =>
+                v.attr("style", "padding-left:${8u64 + r.depth * 12u64}px")
+                v.attr("title", r.id[2u64..r.id.len()])
+                if r.dir { v.on_click(.ToggleDir(r.id.clone())) } else { v.on_click(.Open(r.id.clone())) }
+                if !r.dir && s.find(r.id) is .Some(i) && s.files[i].dirty {
+                    v.text("● ${r.name}")
+                } else {
+                    v.text(r.name)
+                }
+            }
+        }
+    }
+}
+
+priv fn tabs(s: State, mut v: web.View<Msg>) {
+    v.div(class: "tabs", role: "tablist") { v =>
+        for id in s.tabs {
+            let .Some(i) = s.find(id) else { continue }
+            let f = s.files[i]
+            let cls = if id == s.active { "tab is-active" } else { "tab" }
+            v.div(key: id, class: cls, role: "tab") { v =>
+                v.attr("title", f.path)
+                v.on_click(.Open(id.clone()))
+                v.span(class: "tab-name") { v => v.text(base_name(f.path)) }
+                v.button("x", if f.dirty { "●" } else { "×" }, .Close(id.clone()), class: "tab-x", label: "Close", stop: true)
+            }
+        }
+    }
+}
+
+priv fn editor(s: State, mut v: web.View<Msg>) {
+    if !s.loaded {
+        v.div(class: "empty") { v => v.text("Loading…") }
+        return
+    }
+    let .Some(i) = s.find(s.active) else {
+        v.div(class: "empty") { v =>
+            v.p { v => v.text("No file open") }
+            v.p { v => v.text("Cmd/Ctrl+Shift+P for commands · Cmd/Ctrl+P to open a file") }
+        }
+        return
+    }
+    let f = s.files[i]
+    let (lexer_name, _label) = lang_of(f.path)
+    let lines = f.text.split("\n")
+    v.div(class: "scroll") { v =>
+        // Memo keys: 1 = gutter, LINE_KEY + i = line i. Revisions must be non-zero.
+        v.memo(1u64, lines.len() * 1_000_003u64 + s.line + 1u64) { v =>
+            v.div(class: "gutter", decorative: true) { v =>
+                for n in 1..=lines.len() {
+                    let cls = if n == s.line { "gl is-cur" } else { "gl" }
+                    v.cls_text("div", cls, "${n}")
+                }
+            }
+        }
+        v.div(class: "code") { v =>
+            v.pre(class: "hl", decorative: true) { v =>
+                let lx = syntax.start(lexer_name)
+                let spans: Vec<syntax.Span> = []
+                for i in 0..lines.len() {
+                    let line = lines[i]
+                    spans.clear()
+                    syntax.lex_line(mut lx, line, mut spans)
+                    // Lexing every line keeps multi-line state right; memo skips rebuilding unchanged rows.
+                    v.memo(LINE_KEY + i, line_rev(line, spans)) { v =>
+                        v.div(class: "ln") { v => line_spans(line, spans, mut v) }
+                    }
+                }
+            }
+            let disk = if f.disk { "1" } else { "0" }
+            v.field("code", "Editor", f.text, kind: .Area, bare: true, class: "code-input",
+                attrs: [("spellcheck", "false"), ("wrap", "off"), ("autocapitalize", "off"),
+                        ("autocomplete", "off"), ("data-path", f.path.clone()), ("data-disk", disk)],
+            ) { move t => .Edit(move t) }
+        }
+    }
+}
+
+priv const LINE_KEY: u64 = 1024u64
+
+/// FNV-1a over the line bytes and its span boundaries/tones; never 0 (0 disables memo).
+@overflow(wrap)
+pub fn line_rev(line: str, spans: Vec<syntax.Span>) -> u64 {
+    let h: u64 = 0xcbf29ce484222325u64
+    for i in 0..line.len() { h = (h ^ line.byte(i).to_u64()) * 0x100000001b3u64 }
+    for sp in spans {
+        h = (h ^ sp.start) * 0x100000001b3u64
+        h = (h ^ sp.end) * 0x100000001b3u64
+        let c = tone_class(sp.tone)
+        for k in 0..c.len() { h = (h ^ c.byte(k).to_u64()) * 0x100000001b3u64 }
+        h = (h ^ 0xffu64) * 0x100000001b3u64
+    }
+    if h == 0u64 { 1u64 } else { h }
+}
+
+priv fn line_spans(line: str, spans: Vec<syntax.Span>, mut v: web.View<Msg>) {
+    let pos: u64 = 0u64
+    for sp in spans {
+        if sp.start < pos || sp.end > line.len() || sp.start >= sp.end { continue }
+        if sp.start > pos { v.text(line[pos..sp.start]) }
+        let cls = tone_class(sp.tone)
+        let part = line[sp.start..sp.end]
+        if cls.is_empty() { v.text(part) } else { v.cls_text("span", cls, part) }
+        pos = sp.end
+    }
+    if pos < line.len() { v.text(line[pos..line.len()]) }
+}
+
+priv fn status_bar(s: State, mut v: web.View<Msg>) {
+    v.footer(class: "status") { v =>
+        v.div(class: "st-left") { v =>
+            let where_ = if s.folder.is_empty() { "browser" } else { s.folder.clone() }
+            v.cls_text("span", "st-item", "⌂ ${where_}")
+            if !s.note.is_empty() { v.cls_text("span", "st-item st-note", s.note) }
+        }
+        v.div(class: "st-right") { v =>
+            if s.find(s.active) is .Some(i) {
+                let f = s.files[i]
+                let (_lx, label) = lang_of(f.path)
+                v.cls_text("span", "st-item", "Ln ${s.line}, Col ${s.col}")
+                v.cls_text("span", "st-item", "Spaces: 4")
+                v.cls_text("span", "st-item", "UTF-8")
+                v.cls_text("span", "st-item", label)
+                v.cls_text("span", "st-item", if f.disk { if f.dirty { "Unsaved" } else { "Disk" } } else { "Saved in browser" })
+            }
+        }
+    }
+}
+
+priv fn palette(s: State, mut v: web.View<Msg>) {
+    v.div(class: "pal-back") { v => v.on_click(.Escape) }
+    v.div(class: "pal", role: "dialog", label: "Command palette") { v =>
+        let ph = match s.pal {
+            .Commands => "Type a command",
+            .Files => "Search files by name",
+            .NewFile => "New file path, e.g. notes/todo.md (Enter to create)",
+            .Rename => "New path (Enter to rename)",
+            .Closed => "",
+        }
+        v.field("pal-input", "Palette", s.query, bare: true, class: "pal-input", placeholder: ph,
+            attrs: [("autocomplete", "off"), ("spellcheck", "false")],
+        ) { move q => .Query(move q) }
+        if !s.note.is_empty() { v.cls_text("div", "pal-note", s.note) }
+        v.ul(class: "pal-list", role: "listbox") { v =>
+            let items = palette_items(s)
+            let n = if items.len() > 50u64 { 50u64 } else { items.len() }
+            for i in 0..n {
+                let it = items[i]
+                let cls = if i == s.sel { "pal-item is-active" } else { "pal-item" }
+                let key = "p-${it.id}"
+                v.li(key: key, class: cls, role: "option") { v =>
+                    if !it.js.is_empty() { v.attr("data-js", it.js) }
+                    v.on_click(.Pick(i))
+                    v.cls_text("span", "pal-label", it.label)
+                    if !it.detail.is_empty() { v.cls_text("span", "pal-detail", it.detail) }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,183 @@
+/// mynotepad: a VS Code-style editor island (blood-web, zero-import wasm32).
+namespace mynotepad
+
+pub fn store_key() -> str { "mynotepad:v1" }
+pub fn backup_key() -> str { "mynotepad:v1:backup" }
+
+pub enum Msg {
+    Loaded(Option<str>)
+    Edit(str)
+    Open(str)
+    Close(str)
+    ToggleDir(str)
+    Sidebar
+    Palette(PalMode)
+    Query(str)
+    Move(i64)
+    Pick(u64)
+    Enter
+    Escape
+    /// JSON from `fs.js` (folder opened, file saved, caret moved, notes).
+    Inbox(str)
+}
+
+/// Message shape written by `fs.js` into the hidden inbox field. JS always sends every field.
+@derive(Eq, Show, std.Json)
+pub struct Inbound {
+    pub t: str
+    pub name: str
+    pub text: str
+    pub line: u64
+    pub col: u64
+    pub files: Vec<SavedFile>
+}
+
+pub fn init(move _p: ()) -> State { State {} }
+
+priv fn mount(mut _s: State, _env: web.Env, mut cmds: web.Cmds<Msg>) {
+    cmds.storage_get(store_key())
+}
+
+// shortcut: rewrites the whole browser snapshot on every change; fine for notes-sized
+// workspaces, switch to per-file keys or IndexedDB if files grow past ~1 MB.
+priv fn persist(s: State, mut cmds: web.Cmds<Msg>) {
+    if s.loaded { cmds.storage_set(store_key(), s.snapshot()) }
+}
+
+priv fn open_palette(mut s: State, mode: PalMode, mut cmds: web.Cmds<Msg>) {
+    s.pal = mode
+    s.sel = 0u64
+    s.note = ""
+    s.query = ""
+    if mode is .Rename {
+        if s.find(s.active) is .Some(i) { s.query = s.files[i].path.clone() }
+    }
+    cmds.focus_target(.Select(".pal-input"))
+}
+
+priv fn close_palette(mut s: State, mut cmds: web.Cmds<Msg>) {
+    s.pal = .Closed
+    s.query = ""
+    cmds.focus_target(.Select(".code-input"))
+}
+
+priv fn run_item(mut s: State, it: Item, mut cmds: web.Cmds<Msg>) {
+    if s.pal is .Files {
+        s.open(it.id)
+        close_palette(mut s, mut cmds)
+        persist(s, mut cmds)
+        return
+    }
+    match it.id {
+        "new" => { open_palette(mut s, .NewFile, mut cmds); return },
+        "goto" => { open_palette(mut s, .Files, mut cmds); return },
+        "rename" => { open_palette(mut s, .Rename, mut cmds); return },
+        "sidebar" => s.sidebar = !s.sidebar,
+        "close" => { let id = s.active.clone(); s.close(id) },
+        _ => (),
+    }
+    // JS-backed items ran in fs.js already; just close.
+    close_palette(mut s, mut cmds)
+    persist(s, mut cmds)
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
+    match move msg {
+        .Loaded(stored) => {
+            if s.loaded { return }
+            if !s.restore(stored) {
+                // Keep the unreadable value before any save can overwrite the main key.
+                if stored is .Some(raw) { cmds.storage_set(backup_key(), raw) }
+                s.note = "Stored files were unreadable; a copy was kept in localStorage key ${backup_key()}"
+            }
+        },
+        .Edit(text) => {
+            s.edit(move text)
+            if s.active.starts_with("b:") { persist(s, mut cmds) }
+        },
+        .Open(id) => { s.open(id); persist(s, mut cmds) },
+        .Close(id) => { s.close(id); persist(s, mut cmds) },
+        .ToggleDir(id) => s.toggle_dir(id),
+        .Sidebar => s.sidebar = !s.sidebar,
+        .Palette(mode) => open_palette(mut s, mode, mut cmds),
+        .Query(q) => { s.query = move q; s.sel = 0u64 },
+        .Move(d) => {
+            let n = palette_items(s).len()
+            if n > 0u64 {
+                s.sel = if d < 0i64 {
+                    if s.sel == 0u64 { n - 1u64 } else { s.sel - 1u64 }
+                } else {
+                    if s.sel + 1u64 >= n { 0u64 } else { s.sel + 1u64 }
+                }
+            }
+        },
+        .Pick(i) => {
+            let items = palette_items(s)
+            if items.get_cloned(i) is .Some(it) { run_item(mut s, it, mut cmds) }
+        },
+        .Enter => {
+            match s.pal {
+                .NewFile => {
+                    let q = s.query.clone()
+                    if s.create(q) { close_palette(mut s, mut cmds); persist(s, mut cmds) } else { s.note = "Invalid or existing file name" }
+                },
+                .Rename => {
+                    let q = s.query.clone()
+                    if s.rename(q) { close_palette(mut s, mut cmds); persist(s, mut cmds) } else { s.note = "Cannot rename (disk file, invalid or existing name)" }
+                },
+                .Closed => (),
+                _ => {
+                    let items = palette_items(s)
+                    if items.get_cloned(s.sel) is .Some(it) { run_item(mut s, it, mut cmds) }
+                },
+            }
+        },
+        .Escape => { if !(s.pal is .Closed) { close_palette(mut s, mut cmds) } },
+        .Inbox(raw) => {
+            let .Ok(m) = try { std.json.decode<Inbound>(raw)? } else { return }
+            match m.t {
+                "folder" => {
+                    s.load_folder(m.name, move m.files)
+                    s.note = "Opened folder ${m.name}"
+                    persist(s, mut cmds)
+                },
+                "saved" => { s.mark_saved(m.name, m.text); s.note = "Saved ${m.name}" },
+                "delete" => {
+                    // fs.js sends this only after the user confirmed.
+                    if s.find(file_id(m.name, false)) is .Some(_) && s.active == file_id(m.name, false) {
+                        if s.delete() { persist(s, mut cmds) }
+                    }
+                },
+                "caret" => { s.line = m.line; s.col = m.col },
+                "note" => s.note = m.name.clone(),
+                _ => (),
+            }
+        },
+    }
+}
+
+pub fn listen(s: State, mut sub: web.Subs<Msg>) {
+    sub.storage(store_key()) { move o => .Loaded(move o) }
+    let mods: Vec<(bool, bool)> = [(true, false), (false, true)]
+    for m in mods {
+        let (meta, ctrl) = m
+        sub.shortcut("p", .Palette(.Commands), web.ShortcutOptions { meta, ctrl, shift: true, ignore_inputs: false })
+        sub.shortcut("p", .Palette(.Files), web.ShortcutOptions { meta, ctrl, ignore_inputs: false })
+        sub.shortcut("b", .Sidebar, web.ShortcutOptions { meta, ctrl, ignore_inputs: false })
+    }
+    if !(s.pal is .Closed) {
+        sub.shortcut("ArrowDown", .Move(1i64), web.ShortcutOptions { ignore_inputs: false })
+        sub.shortcut("ArrowUp", .Move(-1i64), web.ShortcutOptions { ignore_inputs: false })
+        sub.shortcut("Enter", .Enter, web.ShortcutOptions { ignore_inputs: false })
+        sub.shortcut("Escape", .Escape, web.ShortcutOptions { ignore_inputs: false })
+    }
+}
+
+pub fn app() -> web.App<State, Msg> {
+    web.App.from("mynotepad", init, draw, on).on_mount(mount).listen(listen)
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.host.dispatch(app(), op, h, arg, input, mut out)
+}

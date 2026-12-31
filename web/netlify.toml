@@ -1,0 +1,5 @@
+# Lives at the root of the `deploy` branch, which CI fills with the built site.
+# Netlify only publishes it: the Blood toolchain is not available in Netlify's build image.
+[build]
+  publish = "."
+  command = "echo 'prebuilt by GitHub Actions; nothing to build'"
