@@ -24,6 +24,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
 
 priv fn activity_bar(s: State, mut v: web.View<Msg>) {
     v.nav(class: "activity", label: "Activity") { v =>
+        v.span(class: "brand-mark act-mark", decorative: true) { _v => () }
         v.button("act-files", "▤", .Sidebar, class: if s.sidebar { "act is-on" } else { "act" }, label: "Explorer (Cmd/Ctrl+B)")
         v.button("act-goto", "⌕", .Palette(.Files), class: "act", label: "Go to File (Cmd/Ctrl+P)")
         v.button("act-cmd", "⌘", .Palette(.Commands), class: "act", label: "Command Palette (Cmd/Ctrl+Shift+P)")
@@ -91,10 +92,7 @@ priv fn editor(s: State, mut v: web.View<Msg>) {
         return
     }
     let .Some(i) = s.find(s.active) else {
-        v.div(class: "empty") { v =>
-            v.p { v => v.text("No file open") }
-            v.p { v => v.text("Cmd/Ctrl+Shift+P for commands · Cmd/Ctrl+P to open a file") }
-        }
+        welcome(mut v)
         return
     }
     let f = s.files[i]
@@ -150,6 +148,50 @@ pub fn line_rev(line: str, spans: Vec<syntax.Span>) -> u64 {
     if h == 0u64 { 1u64 } else { h }
 }
 
+priv fn welcome(mut v: web.View<Msg>) {
+    v.section(class: "welcome", label: "Welcome") { v =>
+        v.div(class: "welcome-logo", decorative: true) { v =>
+            v.span(class: "brand-mark welcome-mark") { _v => () }
+        }
+        v.h1(class: "wordmark") { v =>
+            v.text("mynotepad")
+            v.span(class: "wordmark-caret", decorative: true) { _v => () }
+        }
+        v.p(class: "welcome-sub") { v => v.text("Notes and code in your browser. Files stay on this device.") }
+        v.ul(class: "welcome-actions") { v =>
+            welcome_action("w-new", "New file", "", .New, mut v)
+            welcome_action("w-open", "Open folder", "Cmd/Ctrl+O", .Open, mut v)
+            welcome_action("w-goto", "Go to file", "Cmd/Ctrl+P", .Goto, mut v)
+            welcome_action("w-cmd", "Show all commands", "Cmd/Ctrl+Shift+P", .Commands, mut v)
+            welcome_action("w-theme", "Change color theme", "", .Theme, mut v)
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum WelcomeAct { New, Open, Goto, Commands, Theme }
+
+priv fn welcome_msg(a: WelcomeAct) -> Msg {
+    match a {
+        .New => .Palette(.NewFile),
+        .Open => .Escape, // fs.js opens the folder (data-js); Escape is a no-op here
+        .Goto => .Palette(.Files),
+        .Commands => .Palette(.Commands),
+        .Theme => .Palette(.Themes),
+    }
+}
+
+priv fn welcome_action(key: str, label: str, keys: str, act: WelcomeAct, mut v: web.View<Msg>) {
+    v.li(key: key) { v =>
+        v.el("button", web.Attrs { class: "welcome-action" }) { v =>
+            if act is .Open { v.attr("data-js", "open-folder") }
+            v.on_click(welcome_msg(act))
+            v.cls_text("span", "wa-label", label)
+            if !keys.is_empty() { v.cls_text("kbd", "wa-keys", keys) }
+        }
+    }
+}
+
 priv fn line_spans(line: str, spans: Vec<syntax.Span>, mut v: web.View<Msg>) {
     let pos: u64 = 0u64
     for sp in spans {
@@ -166,8 +208,12 @@ priv fn line_spans(line: str, spans: Vec<syntax.Span>, mut v: web.View<Msg>) {
 priv fn status_bar(s: State, mut v: web.View<Msg>) {
     v.footer(class: "status") { v =>
         v.div(class: "st-left") { v =>
+            v.div(class: "st-item st-brand") { v =>
+                v.span(class: "brand-mark st-mark", decorative: true) { _v => () }
+                v.text("mynotepad")
+            }
             let where_ = if s.folder.is_empty() { "browser" } else { s.folder.clone() }
-            v.cls_text("span", "st-item", "⌂ ${where_}")
+            v.cls_text("span", "st-item", where_)
             if !s.note.is_empty() { v.cls_text("span", "st-item st-note", s.note) }
         }
         v.div(class: "st-right") { v =>
@@ -192,6 +238,7 @@ priv fn palette(s: State, mut v: web.View<Msg>) {
             .Files => "Search files by name",
             .NewFile => "New file path, e.g. notes/todo.md (Enter to create)",
             .Rename => "New path (Enter to rename)",
+            .Themes => "Select a color theme",
             .Closed => "",
         }
         v.field("pal-input", "Palette", s.query, bare: true, class: "pal-input", placeholder: ph,

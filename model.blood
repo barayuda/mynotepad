@@ -18,6 +18,7 @@ pub enum PalMode {
     Files
     NewFile
     Rename
+    Themes
 }
 
 @derive(Eq, Show, Default, web.Wire)
@@ -38,6 +39,8 @@ pub struct State {
     pub col: u64 = 1u64
     pub loaded: bool = false
     pub note: str = ""
+    /// Color theme id; "" follows the OS light/dark setting (see web/fs.js).
+    pub theme: str = ""
 }
 
 /// Stable id for a file: the source prefix plus its path.

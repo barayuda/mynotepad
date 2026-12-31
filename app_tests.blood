@@ -180,8 +180,8 @@ test "corrupt storage is backed up and reported, not silently replaced" {
     let cmds = web.Cmds.new<Msg>()
     on(mut s, .Loaded(.Some("{\"files\":[{\"path\":\"a.md\",\"te")), mut cmds)
     assert !s.note.is_empty()
-    // One host command: the backup copy of the unreadable value.
-    assert cmds.host_count() == 1u64
+    // Two host commands: the backup copy of the unreadable value, then the window title.
+    assert cmds.host_count() == 2u64
 }
 
 test "saved clears dirty only when the written text is still current" {
@@ -214,4 +214,49 @@ test "delete arrives from fs.js after the user confirms" {
     s.open("b:README.md")
     on(mut s, .Inbox("{\"t\":\"delete\",\"name\":\"README.md\",\"text\":\"\",\"line\":0,\"col\":0,\"files\":[]}"), mut cmds)
     assert s.find("b:README.md") is .None
+}
+
+test "theme palette lists system plus every theme and marks the current one" {
+    let s = sample()
+    s.theme = "paper"
+    s.pal = .Themes
+    let items = palette_items(s)
+    assert items.len() == 6u64
+    assert items[0].id == "theme:"
+    let current: u64 = 0u64
+    for it in items {
+        if it.detail == "current" { current += 1u64; assert it.id == "theme:paper" }
+    }
+    assert current == 1u64
+}
+
+test "picking a theme stores it; stored unknown themes fall back to system" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.theme = "paper"
+    on(mut s, .Palette(.Themes), mut cmds)
+    // The list opens on the current theme.
+    assert s.sel == 3u64
+    let items = palette_items(s)
+    let at: u64 = 0u64
+    for i in 0..items.len() {
+        if items[i].id == "theme:hc" { at = i }
+    }
+    let before = cmds.host_count()
+    on(mut s, .Pick(at), mut cmds)
+    assert s.theme == "hc"
+    assert s.pal is .Closed
+    assert cmds.host_count() > before
+    on(mut s, .ThemeLoaded(.Some("no-such-theme")), mut cmds)
+    assert s.theme == ""
+    on(mut s, .ThemeLoaded(.Some("mn-light")), mut cmds)
+    assert s.theme == "mn-light"
+}
+
+test "window title names the active file" {
+    let s = sample()
+    s.open("b:src/main.go")
+    assert title_of(s) == "main.go — mynotepad"
+    s.active = ""
+    assert title_of(s) == "mynotepad"
 }
