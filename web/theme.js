@@ -13,7 +13,13 @@
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
   }
-  window.mnApplyTheme = apply;
   apply(stored());
   dark.addEventListener("change", function () { apply(stored()); });
+  // Blood sets data-theme-pref (via Cmds.set_doc_attr) when a theme is picked in the palette.
+  new MutationObserver(function () {
+    var pref = document.documentElement.getAttribute("data-theme-pref");
+    apply(pref === "system" ? "" : pref || stored());
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme-pref"] });
+  // Another tab picked a theme.
+  window.addEventListener("storage", function (e) { if (e.key === KEY) apply(e.newValue || ""); });
 })();

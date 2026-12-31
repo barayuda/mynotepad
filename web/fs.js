@@ -8,8 +8,6 @@ const MAX_FILES = 2000;
 const MAX_TOTAL = 20 * 1024 * 1024; // 20 MB per folder
 
 const STORE_KEY = "mynotepad:v1";
-const THEME_KEY = "mynotepad:theme";
-const applyTheme = (pref) => window.mnApplyTheme?.(pref); // from theme.js
 // path -> { handle, crlf, bom, modified } for the opened folder.
 let handles = new Map();
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -168,9 +166,7 @@ document.addEventListener("selectionchange", () => {
 const setItem = Storage.prototype.setItem;
 Storage.prototype.setItem = function (key, value) {
   try {
-    const r = setItem.call(this, key, value);
-    if (key === THEME_KEY) applyTheme(String(value)); // Blood picked a theme in the palette
-    return r;
+    return setItem.call(this, key, value);
   } catch (err) {
     if (key === STORE_KEY) note("Browser storage is full; changes are NOT saved. Download your files.");
     throw err;
@@ -180,7 +176,6 @@ Storage.prototype.setItem = function (key, value) {
 // Another tab writing the same key would overwrite this tab's files on its next save.
 window.addEventListener("storage", (e) => {
   if (e.key === STORE_KEY) note("mynotepad is open in another tab; the last tab to save wins");
-  if (e.key === THEME_KEY) applyTheme(e.newValue || "");
 });
 
 window.addEventListener("beforeunload", (e) => {

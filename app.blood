@@ -85,9 +85,10 @@ priv fn run_item(mut s: State, it: Item, mut cmds: web.Cmds<Msg>) {
         return
     }
     if s.pal is .Themes {
-        // fs.js applies the theme when this key is written.
         s.theme = it.id[6u64..it.id.len()].clone()
         cmds.storage_set(theme_key(), s.theme)
+        // theme.js watches this attribute and resolves "" to the OS light/dark theme.
+        cmds.set_doc_attr("data-theme-pref", if s.theme.is_empty() { "system" } else { s.theme.clone() })
         close_palette(mut s, mut cmds)
         return
     }
