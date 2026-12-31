@@ -102,7 +102,7 @@ test "editing a disk file marks it dirty until saved" {
     s.edit("y")
     let .Some(i) = s.find("d:a.go") else { assert false; return }
     assert s.files[i].dirty
-    s.mark_saved("a.go")
+    s.mark_saved("a.go", "y")
     assert !s.files[i].dirty
     assert !s.delete()
 }
@@ -137,10 +137,10 @@ test "language detection by extension" {
 test "inbox folder message loads files through on()" {
     let s = sample()
     let cmds = web.Cmds.new<Msg>()
-    on(mut s, .Inbox("{\"t\":\"folder\",\"name\":\"proj\",\"line\":0,\"col\":0,\"files\":[{\"path\":\"x/y.go\",\"text\":\"package y\"}]}"), mut cmds)
+    on(mut s, .Inbox("{\"t\":\"folder\",\"name\":\"proj\",\"text\":\"\",\"line\":0,\"col\":0,\"files\":[{\"path\":\"x/y.go\",\"text\":\"package y\"}]}"), mut cmds)
     assert s.folder == "proj"
     assert s.find("d:x/y.go") is .Some(_)
-    on(mut s, .Inbox("{\"t\":\"caret\",\"name\":\"\",\"line\":3,\"col\":7,\"files\":[]}"), mut cmds)
+    on(mut s, .Inbox("{\"t\":\"caret\",\"name\":\"\",\"text\":\"\",\"line\":3,\"col\":7,\"files\":[]}"), mut cmds)
     assert s.line == 3u64 && s.col == 7u64
     on(mut s, .Inbox("garbage"), mut cmds)
     assert s.line == 3u64
@@ -173,4 +173,45 @@ test "line revision changes with text and tone, never zero" {
     assert line_rev("abc", a) != line_rev("abc", b)
     assert line_rev("abc", a) != line_rev("abd", a)
     assert line_rev("", []) != 0u64
+}
+
+test "corrupt storage is backed up and reported, not silently replaced" {
+    let s = State {}
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .Loaded(.Some("{\"files\":[{\"path\":\"a.md\",\"te")), mut cmds)
+    assert !s.note.is_empty()
+    // One host command: the backup copy of the unreadable value.
+    assert cmds.host_count() == 1u64
+}
+
+test "saved clears dirty only when the written text is still current" {
+    let s = sample()
+    s.load_folder("proj", [SavedFile { path: "a.go", text: "x" }])
+    s.open("d:a.go")
+    s.edit("y")
+    s.edit("yz")
+    s.mark_saved("a.go", "y")
+    let .Some(i) = s.find("d:a.go") else { assert false; return }
+    assert s.files[i].dirty
+    s.mark_saved("a.go", "yz")
+    assert !s.files[i].dirty
+}
+
+test "a file and a folder cannot share a path" {
+    let s = sample()
+    // sample() has src/main.go and README.md
+    assert !s.create("src")
+    assert !s.create("README.md/x.txt")
+    assert s.create("srcx")
+    s.open("b:srcx")
+    assert !s.rename("src")
+    assert !s.rename("src/main.go")
+}
+
+test "delete arrives from fs.js after the user confirms" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.open("b:README.md")
+    on(mut s, .Inbox("{\"t\":\"delete\",\"name\":\"README.md\",\"text\":\"\",\"line\":0,\"col\":0,\"files\":[]}"), mut cmds)
+    assert s.find("b:README.md") is .None
 }

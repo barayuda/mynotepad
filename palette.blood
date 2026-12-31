@@ -18,7 +18,7 @@ pub fn commands() -> Vec<Item> {
         Item { id: "save", label: "File: Save to Disk", detail: "Cmd/Ctrl+S", js: "save" },
         Item { id: "download", label: "File: Download", detail: "", js: "download" },
         Item { id: "rename", label: "File: Rename…", detail: "browser files", js: "" },
-        Item { id: "delete", label: "File: Delete", detail: "browser files", js: "" },
+        Item { id: "delete", label: "File: Delete", detail: "browser files", js: "delete" },
         Item { id: "close", label: "View: Close Editor", detail: "", js: "" },
         Item { id: "sidebar", label: "View: Toggle Sidebar", detail: "Cmd/Ctrl+B", js: "" },
     ]

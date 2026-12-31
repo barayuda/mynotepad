@@ -98,11 +98,22 @@ pub fn clean_path(raw: str) -> Option<str> {
     .Some(p)
 }
 
+/// True when `path` equals, contains, or sits under an existing browser file path
+/// (a file and a folder would then share one explorer id).
+pub fn State.path_taken(s: State, path: str) -> bool {
+    let dir = "${path}/"
+    for f in s.files {
+        if f.disk { continue }
+        if f.path == path || f.path.starts_with(dir) || path.starts_with("${f.path}/") { return true }
+    }
+    false
+}
+
 /// Creates a browser file and opens it. Returns false if the path is invalid or taken.
 pub fn State.create(mut s: State, raw: str) -> bool {
     let .Some(path) = clean_path(raw) else { return false }
+    if s.path_taken(path) { return false }
     let id = file_id(path, false)
-    if s.find(id) is .Some(_) { return false }
     s.files.push(File { path, text: "", disk: false, dirty: false })
     s.open(id)
     true
@@ -113,8 +124,8 @@ pub fn State.rename(mut s: State, raw: str) -> bool {
     let .Some(path) = clean_path(raw) else { return false }
     let .Some(i) = s.find(s.active) else { return false }
     if s.files[i].disk { return false }
+    if s.path_taken(path) { return false }
     let id = file_id(path, false)
-    if s.find(id) is .Some(_) { return false }
     let old = s.active.clone()
     s.files[i].path = path
     for t in 0..s.tabs.len() {
@@ -151,8 +162,12 @@ pub fn State.load_folder(mut s: State, name: str, move files: Vec<SavedFile>) {
     s.folder = name.clone()
 }
 
-pub fn State.mark_saved(mut s: State, path: str) {
-    if s.find(file_id(path, true)) is .Some(i) { s.files[i].dirty = false }
+/// Clears `dirty` only if the file still holds `text`, the content fs.js wrote
+/// (keys typed during the async write keep the file dirty).
+pub fn State.mark_saved(mut s: State, path: str, text: str) {
+    if s.find(file_id(path, true)) is .Some(i) {
+        if s.files[i].text == text { s.files[i].dirty = false }
+    }
 }
 
 // ── Persistence (browser files only) ─────────────────────────────────────────
@@ -202,10 +217,15 @@ pub fn welcome_text() -> str {
 }
 
 /// Restores browser files from a stored snapshot; falls back to a welcome file.
-pub fn State.restore(mut s: State, stored: Option<str>) {
+/// Returns false when `stored` exists but cannot be decoded (the caller must back it up).
+pub fn State.restore(mut s: State, stored: Option<str>) -> bool {
     s.loaded = true
+    let ok = true
     if stored is .Some(raw) {
-        let r = try { std.json.decode<Snapshot>(raw)? } catch { std.json.Bad { .. } => Snapshot { files: [], tabs: [], active: "" } }
+        let r = try { std.json.decode<Snapshot>(raw)? } catch { std.json.Bad { .. } => {
+            ok = false
+            Snapshot { files: [], tabs: [], active: "" }
+        } }
         if !r.files.is_empty() {
             for f in r.files {
                 if clean_path(f.path) is .Some(p) {
@@ -216,11 +236,12 @@ pub fn State.restore(mut s: State, stored: Option<str>) {
                 if s.find(t) is .Some(_) && !s.tabs.contains(t) { s.tabs.push(t.clone()) }
             }
             s.active = if s.find(r.active) is .Some(_) { r.active.clone() } else { s.tabs.get_cloned(0u64) ?? "" }
-            return
+            return true
         }
     }
     s.files.push(File { path: "welcome.md", text: welcome_text(), disk: false, dirty: false })
     s.open("b:welcome.md")
+    ok
 }
 
 // ── Explorer tree ────────────────────────────────────────────────────────────

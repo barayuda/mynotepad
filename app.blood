@@ -2,6 +2,7 @@
 namespace mynotepad
 
 pub fn store_key() -> str { "mynotepad:v1" }
+pub fn backup_key() -> str { "mynotepad:v1:backup" }
 
 pub enum Msg {
     Loaded(Option<str>)
@@ -25,6 +26,7 @@ pub enum Msg {
 pub struct Inbound {
     pub t: str
     pub name: str
+    pub text: str
     pub line: u64
     pub col: u64
     pub files: Vec<SavedFile>
@@ -72,7 +74,6 @@ priv fn run_item(mut s: State, it: Item, mut cmds: web.Cmds<Msg>) {
         "rename" => { open_palette(mut s, .Rename, mut cmds); return },
         "sidebar" => s.sidebar = !s.sidebar,
         "close" => { let id = s.active.clone(); s.close(id) },
-        "delete" => { if !s.delete() { s.note = "Only browser files can be deleted" } },
         _ => (),
     }
     // JS-backed items ran in fs.js already; just close.
@@ -82,7 +83,14 @@ priv fn run_item(mut s: State, it: Item, mut cmds: web.Cmds<Msg>) {
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
     match move msg {
-        .Loaded(stored) => { if !s.loaded { s.restore(stored) } },
+        .Loaded(stored) => {
+            if s.loaded { return }
+            if !s.restore(stored) {
+                // Keep the unreadable value before any save can overwrite the main key.
+                if stored is .Some(raw) { cmds.storage_set(backup_key(), raw) }
+                s.note = "Stored files were unreadable; a copy was kept in localStorage key ${backup_key()}"
+            }
+        },
         .Edit(text) => {
             s.edit(move text)
             if s.active.starts_with("b:") { persist(s, mut cmds) }
@@ -133,7 +141,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
                     s.note = "Opened folder ${m.name}"
                     persist(s, mut cmds)
                 },
-                "saved" => { s.mark_saved(m.name); s.note = "Saved ${m.name}" },
+                "saved" => { s.mark_saved(m.name, m.text); s.note = "Saved ${m.name}" },
+                "delete" => {
+                    // fs.js sends this only after the user confirmed.
+                    if s.find(file_id(m.name, false)) is .Some(_) && s.active == file_id(m.name, false) {
+                        if s.delete() { persist(s, mut cmds) }
+                    }
+                },
                 "caret" => { s.line = m.line; s.col = m.col },
                 "note" => s.note = m.name.clone(),
                 _ => (),

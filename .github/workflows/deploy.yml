@@ -19,6 +19,8 @@ concurrency:
 env:
   BLOOD_VERSION: 0.0.28
   NETLIFY_CLI_VERSION: 27.33.0
+  # sha256 of blood-lang.org/install.sh as reviewed on 2026-12-31; update when the installer changes.
+  BLOOD_INSTALL_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
 
 jobs:
   build:
@@ -48,6 +50,7 @@ jobs:
           if [ ! -x "$HOME/.blood/bin/blood" ]; then
             # The installer verifies the archive against SHA256SUMS.txt before extracting.
             curl -fsSL https://blood-lang.org/install.sh -o "$RUNNER_TEMP/blood-install.sh"
+            echo "${BLOOD_INSTALL_SHA256}  $RUNNER_TEMP/blood-install.sh" | sha256sum -c -
             sh "$RUNNER_TEMP/blood-install.sh" --version "$BLOOD_VERSION"
           fi
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
