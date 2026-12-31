@@ -344,3 +344,27 @@ test "completion selection wraps and closes on Escape, palette and tab switch" {
     on(mut s, .Open("b:README.md"), mut cmds)
     assert s.comp.is_empty()
 }
+
+test "a complete keyword or snippet name is marked so Enter makes a new line" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    let _ = s.create("a.py")
+    s.edit("x = 1\n")
+    on(mut s, caret_at("for"), mut cmds)
+    assert comp_labels(s).contains("snip:for ")
+    assert s.comp_exact
+    on(mut s, caret_at("fo"), mut cmds)
+    assert !s.comp.is_empty()
+    assert !s.comp_exact
+}
+
+test "words touching non-ASCII letters are not cut into suggestions" {
+    let s = sample()
+    let cmds = web.Cmds.new<Msg>()
+    s.open("b:src/main.go")
+    s.edit("café caffeine")
+    on(mut s, caret_at("ca"), mut cmds)
+    let got = comp_labels(s)
+    assert got.contains("word:caffeine ")
+    assert !got.contains("word:caf ")
+}

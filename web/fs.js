@@ -143,9 +143,11 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   // Completion list open (Blood handles arrows and Escape): Tab or Enter accepts the active item.
-  if ((e.key === "Tab" || e.key === "Enter") && !mod && !e.altKey && !e.shiftKey && e.target === editor()) {
+  if ((e.key === "Tab" || e.key === "Enter") && !mod && !e.altKey && !e.shiftKey && !e.isComposing &&
+      e.target === editor()) {
     const item = document.querySelector(".comp-item.is-active");
-    if (item) {
+    // After a whole keyword such as `for`, Enter ends the line; Tab still accepts.
+    if (item && !(e.key === "Enter" && item.closest(".comp[data-exact]"))) {
       e.preventDefault();
       e.stopPropagation();
       return accept(item);
@@ -165,7 +167,8 @@ function accept(item) {
   const list = item.closest(".comp");
   if (!ed || !list) return;
   const end = ed.selectionStart;
-  const start = end - Number(list.dataset.plen || 0);
+  // Measure the word now: the list may lag behind fast typing by one caret report.
+  const start = end - (ed.value.slice(0, end).match(/[A-Za-z0-9_]+$/) || [""])[0].length;
   const lineStart = ed.value.lastIndexOf("\n", start - 1) + 1;
   const indent = ed.value.slice(lineStart).match(/^[ \t]*/)[0];
   let text = item.dataset.insert.replace(/\n/g, "\n" + indent);
@@ -181,7 +184,7 @@ function accept(item) {
 // Keep focus in the editor when clicking a suggestion.
 document.addEventListener("mousedown", (e) => {
   const item = e.target.closest?.(".comp-item");
-  if (!item) return;
+  if (!item || e.button !== 0) return;
   e.preventDefault();
   accept(item);
 });

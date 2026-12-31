@@ -100,8 +100,11 @@ pub fn completions(s: State, prefix: str) -> Vec<Sugg> {
             let start = at
             while at < n && is_word_byte(t.byte(at)) { at += 1u64 }
             if at - start < 3u64 || is_digit(t.byte(start)) { continue }
+            if lower(t.byte(start)) != lower(prefix.byte(0u64)) { continue }
+            // Part of a non-ASCII word (e.g. "café" would give "caf"): skip it.
+            if (start > 0u64 && t.byte(start - 1u64) >= 128u8) || (at < n && t.byte(at) >= 128u8) { continue }
             let w = t[start..at]
-            if w == prefix || !same_first(w, prefix) { continue }
+            if w == prefix { continue }
             let dup = for c in cands {
                 if c.kind != "snip" && c.label == w { break true }
             } else { false }
@@ -133,14 +136,31 @@ priv fn rank_suggs(move cands: Vec<Sugg>, prefix: str) -> Vec<Sugg> {
     out
 }
 
+/// True when `word` is already a whole keyword or snippet name, so Enter should end the line.
+pub fn is_complete_word(label: str, word: str) -> bool {
+    for k in kw_list(label).split(" ") {
+        if k == word { return true }
+    }
+    for sn in snippets(label) {
+        if sn.label == word { return true }
+    }
+    false
+}
+
 pub fn State.set_completion(mut s: State, prefix: str) {
     s.comp = completions(s, prefix)
     s.comp_prefix = if s.comp.is_empty() { "" } else { prefix.clone() }
     s.comp_sel = 0u64
+    s.comp_exact = false
+    if !s.comp.is_empty() && s.find(s.active) is .Some(i) {
+        let (_lx, label) = lang_of(s.files[i].path)
+        s.comp_exact = is_complete_word(label, prefix)
+    }
 }
 
 pub fn State.close_completion(mut s: State) {
     s.comp = []
     s.comp_prefix = ""
     s.comp_sel = 0u64
+    s.comp_exact = false
 }

@@ -125,17 +125,25 @@ priv fn editor(s: State, mut v: web.View<Msg>) {
             let disk = if f.disk { "1" } else { "0" }
             let attrs: Vec<(str, str)> = [("spellcheck", "false"), ("wrap", "off"), ("autocapitalize", "off"),
                 ("autocomplete", "off"), ("data-path", f.path.clone()), ("data-disk", disk),
-                ("aria-autocomplete", "list"), ("aria-controls", "comp")]
-            if !s.comp.is_empty() { attrs.push(("aria-activedescendant", "comp-${s.comp_sel}")) }
+                ("aria-autocomplete", "list")]
+            if !s.comp.is_empty() {
+                attrs.push(("aria-controls", "comp"))
+                attrs.push(("aria-activedescendant", "comp-${s.comp_sel}"))
+            }
             v.field("code", "Editor", f.text, kind: .Area, bare: true, class: "code-input", attrs: attrs) { move t => .Edit(move t) }
             if !s.comp.is_empty() { completion_list(s, mut v) }
+            // Screen readers hear when suggestions appear; arrows are read through aria-activedescendant.
+            v.div(class: "sr-only") { v =>
+                v.attr("aria-live", "polite")
+                if !s.comp.is_empty() { v.text("${s.comp.len()} suggestions") }
+            }
         }
     }
 }
 
 priv const LINE_KEY: u64 = 1024u64
 
-/// Suggestions under the caret. fs.js reads data-insert/data-plen to accept an item.
+/// Suggestions under the caret. fs.js reads data-insert (and data-exact for Enter) to accept an item.
 priv fn completion_list(s: State, mut v: web.View<Msg>) {
     let plen = s.comp_prefix.len()
     // Columns are 1-based; the list lines up with the start of the typed word.
@@ -143,7 +151,7 @@ priv fn completion_list(s: State, mut v: web.View<Msg>) {
     v.ul(class: "comp", role: "listbox") { v =>
         v.attr("id", "comp")
         v.attr("aria-label", "Suggestions")
-        v.attr("data-plen", "${plen}")
+        if s.comp_exact { v.attr("data-exact", "1") }
         v.attr("style", "top:calc(${s.line} * var(--lh) + 4px);left:${col0}ch")
         for i in 0..s.comp.len() {
             let it = s.comp[i]

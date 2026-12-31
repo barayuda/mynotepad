@@ -45,6 +45,8 @@ pub struct State {
     pub comp: Vec<Sugg> = []
     pub comp_prefix: str = ""
     pub comp_sel: u64 = 0u64
+    /// The typed word is already a whole keyword or snippet name: Enter makes a new line, Tab still accepts.
+    pub comp_exact: bool = false
 }
 
 /// Stable id for a file: the source prefix plus its path.
